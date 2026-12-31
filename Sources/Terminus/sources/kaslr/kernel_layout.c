@@ -420,8 +420,18 @@ static bool KRWFindFunctionStart(const uint8_t *code, size_t length,
 {
     if (offset >= length || (offset & 3u)) return false;
     for (;;) {
-        if (KRWCodeWord(code, offset) == 0xd503245fu) {
+        const uint32_t word = KRWCodeWord(code, offset);
+        if (word == 0xd503245fu) {
             *start = offset;
+            return true;
+        }
+        // Some functions in newer kernels have no BTI landing pad and open
+        // with pacibsp alone. Treat that as the function start; when the
+        // usual bti c pad is right in front of it, keep the pad in front.
+        if (word == 0xd503237fu) {
+            *start = (offset >= 4 &&
+                      KRWCodeWord(code, offset - 4) == 0xd503245fu) ?
+                offset - 4 : offset;
             return true;
         }
         if (offset < 4) return false;
@@ -791,8 +801,12 @@ static int KRWFindANEGeometry(const KRWReader *reader,
     size_t helperCall = 0;
     for (size_t offset = immediateCaller;
          offset + 4 <= length; offset += 4) {
+        const uint32_t word = KRWCodeWord(code, offset);
         if (offset != immediateCaller &&
-            KRWCodeWord(code, offset) == 0xd503245fu) break;
+            (word == 0xd503245fu ||
+             (word == 0xd503237fu &&
+              (offset < 4 ||
+               KRWCodeWord(code, offset - 4) != 0xd503245fu)))) break;
         uint64_t target = 0;
         if (KRWBranchTarget(text->vmaddr + offset,
                             KRWCodeWord(code, offset), &target) &&

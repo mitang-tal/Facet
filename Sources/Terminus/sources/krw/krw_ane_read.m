@@ -6,10 +6,21 @@
 
 static const NSUInteger kHostVMInfo64PrimeCalls = 16;
 
+// The kernel target (24B156 / iOS 27) returns 0x68 words (0x1a0 bytes)
+// from HOST_VM_INFO64. Keep the strict SDK header checks when building
+// against the iOS 27+ SDK, while allowing older SDK headers (e.g.
+// Xcode 26.6 / iPhoneOS 26.5 SDK, where HOST_VM_INFO64_COUNT is 62) to
+// compile against the same explicit 0x68-word raw buffer.
+enum { kKRWHostVMInfo64Count = 0x68u };
+_Static_assert(kKRWHostVMInfo64Count * sizeof(uint32_t) == 0x1a0,
+               "24B156 HOST_VM_INFO64 layout changed");
+#if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && \
+    __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
 _Static_assert(sizeof(vm_statistics64_data_t) == 0x1a0,
                "24B156 HOST_VM_INFO64 layout changed");
 _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
                "24B156 HOST_VM_INFO64 count changed");
+#endif
 
 static BOOL UsesComposedExactWrite(const KRWTarget *target) {
     return target && target->transientZeroWrite;
@@ -24,19 +35,21 @@ static NSData *HostVMInfo64Copy(NSUInteger calls,
                                 kern_return_t *lastReturn,
                                 mach_msg_type_number_t *lastCount) {
     if (calls == 0) calls = 1;
-    vm_statistics64_data_t stats = {0};
+    _Alignas(8) uint32_t stats[kKRWHostVMInfo64Count] = {0};
+    _Static_assert(sizeof(stats) == 0x1a0,
+                   "24B156 HOST_VM_INFO64 layout changed");
     kern_return_t result = KERN_FAILURE;
     mach_msg_type_number_t count = 0;
     for (NSUInteger index = 0; index < calls; ++index) {
         memset(&stats, 0, sizeof(stats));
-        count = HOST_VM_INFO64_COUNT;
+        count = kKRWHostVMInfo64Count;
         result = host_statistics64(mach_host_self(), HOST_VM_INFO64,
                                    (host_info64_t)&stats, &count);
-        if (result != KERN_SUCCESS || count != HOST_VM_INFO64_COUNT) break;
+        if (result != KERN_SUCCESS || count != kKRWHostVMInfo64Count) break;
     }
     if (lastReturn) *lastReturn = result;
     if (lastCount) *lastCount = count;
-    if (result != KERN_SUCCESS || count != HOST_VM_INFO64_COUNT) return nil;
+    if (result != KERN_SUCCESS || count != kKRWHostVMInfo64Count) return nil;
     return [NSData dataWithBytes:&stats length:sizeof(stats)];
 }
 

@@ -17,8 +17,19 @@ static const uint64_t kBulkSessionLimitMilliseconds =
 static const size_t kObservedWriteBufferLimit = 1U << 20;
 #endif
 
+// The kernel target (24B156 / iOS 27) returns 0x68 words (0x1a0 bytes)
+// from HOST_VM_INFO64. Keep the strict SDK header check when building
+// against the iOS 27+ SDK, while allowing older SDK headers (e.g.
+// Xcode 26.6 / iPhoneOS 26.5 SDK, where HOST_VM_INFO64_COUNT is 62) to
+// compile against the same explicit 0x68-word raw buffer.
+enum { kKRWHostVMInfo64Count = 0x68u };
+_Static_assert(kKRWHostVMInfo64Count * sizeof(uint32_t) == 0x1a0,
+               "24B156 HOST_VM_INFO64 layout changed");
+#if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && \
+    __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
 _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
                "24B156 HOST_VM_INFO64 count changed");
+#endif
 
 static BOOL BulkUsesComposedExactWrite(const KRWTarget *target) {
     return target && target->transientZeroWrite;
@@ -45,7 +56,7 @@ static kern_return_t BulkHostStatisticsFill(
     host_flavor_t flavor, mach_msg_type_number_t expectedCount,
     NSUInteger calls, uint32_t *out,
     mach_msg_type_number_t *lastCount) {
-    if (expectedCount == 0 || expectedCount > HOST_VM_INFO64_COUNT) {
+    if (expectedCount == 0 || expectedCount > kKRWHostVMInfo64Count) {
         return KERN_FAILURE;
     }
     if (calls == 0) calls = 1;
@@ -66,8 +77,8 @@ static NSData *BulkHostStatisticsCacheCopy(
     host_flavor_t flavor, mach_msg_type_number_t expectedCount,
     NSUInteger calls, kern_return_t *lastReturn,
     mach_msg_type_number_t *lastCount) {
-    if (expectedCount == 0 || expectedCount > HOST_VM_INFO64_COUNT) return nil;
-    uint32_t words[HOST_VM_INFO64_COUNT] = {0};
+    if (expectedCount == 0 || expectedCount > kKRWHostVMInfo64Count) return nil;
+    uint32_t words[kKRWHostVMInfo64Count] = {0};
     mach_msg_type_number_t count = 0;
     kern_return_t result = BulkHostStatisticsFill(
         flavor, expectedCount, calls, words, &count);
@@ -160,8 +171,8 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         _target.bulkReadAckDataBase == 0 ||
         _target.bulkReadAckFlavor == 0 ||
         _target.bulkReadAckCount == 0 ||
-        _target.bulkReadCount > HOST_VM_INFO64_COUNT ||
-        _target.bulkReadAckCount > HOST_VM_INFO64_COUNT ||
+        _target.bulkReadCount > kKRWHostVMInfo64Count ||
+        _target.bulkReadAckCount > kKRWHostVMInfo64Count ||
         windowSize != 16 || ackWindowSize < sizeof(uint64_t) ||
         ackWindowSize > kBulkPageSize ||
         __builtin_add_overflow(_target.bulkReadControlBase,
@@ -527,7 +538,7 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
             return NO;
         }
 
-        uint32_t words[HOST_VM_INFO64_COUNT] = {0};
+        uint32_t words[kKRWHostVMInfo64Count] = {0};
         mach_msg_type_number_t hostCount = 0;
         kern_return_t hostReturn = BulkHostStatisticsFill(
             _target.bulkReadFlavor, _target.bulkReadCount, 1,
@@ -576,7 +587,7 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
             return [self fail:@"observed write poll limit reached"
                              code:87 error:error];
         }
-        uint32_t words[HOST_VM_INFO64_COUNT] = {0};
+        uint32_t words[kKRWHostVMInfo64Count] = {0};
         mach_msg_type_number_t hostCount = 0;
         kern_return_t hostReturn = BulkHostStatisticsFill(
             _target.bulkReadFlavor, _target.bulkReadCount, 1,
